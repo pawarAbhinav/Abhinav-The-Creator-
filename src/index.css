@@ -1,0 +1,88 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@layer base {
+  :root {
+    --font-display: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+    --font-sans: 'DM Sans', system-ui, -apple-system, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  h1, h2, h3, h4, .font-display {
+    font-family: var(--font-display);
+  }
+
+  .font-mono, .tabular-nums {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Subtle terminal scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(148, 163, 184, 0.25);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(148, 163, 184, 0.45);
+}
+
+/* High-visibility 14px scrollbars for AI Trade Desk LH vertical & bottom horizontal rails */
+.ai-trade-scrollbar {
+  scrollbar-width: auto;
+  scrollbar-color: #3b82f6 #e2e8f0;
+}
+.dark .ai-trade-scrollbar {
+  scrollbar-color: #60a5fa #1e293b;
+}
+.ai-trade-scrollbar::-webkit-scrollbar {
+  width: 14px;
+  height: 14px;
+}
+.ai-trade-scrollbar::-webkit-scrollbar-track {
+  background: #f1f5f9;
+  border: 1px solid #cbd5e1;
+  border-radius: 8px;
+}
+.dark .ai-trade-scrollbar::-webkit-scrollbar-track {
+  background: #0f172a;
+  border: 1px solid #334155;
+  border-radius: 8px;
+}
+.ai-trade-scrollbar::-webkit-scrollbar-thumb {
+  background: #64748b;
+  border-radius: 8px;
+  border: 2px solid #f1f5f9;
+}
+.ai-trade-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #2563eb;
+}
+.dark .ai-trade-scrollbar::-webkit-scrollbar-thumb {
+  background: #475569;
+  border: 2px solid #0f172a;
+}
+.dark .ai-trade-scrollbar::-webkit-scrollbar-thumb:hover {
+  background: #3b82f6;
+}
+

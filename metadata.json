@@ -1,0 +1,8 @@
+{
+  "name": "Meridian Quant",
+  "description": "Multi-asset algorithmic trading platform with automated strategy execution, historical backtesting, F&O option chains, real-time news sentiment analysis, encrypted brokerage vault, and tax reporting.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
