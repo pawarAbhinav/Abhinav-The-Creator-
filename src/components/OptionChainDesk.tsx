@@ -575,6 +575,16 @@ export const OptionChainDesk: React.FC<OptionChainDeskProps> = ({
             );
           })}
         </div>
+
+        {/* SEBI Dec 7, 2026 VWAP F&O Settlement & Cut-Off Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800/80 text-[11px] font-mono">
+          <span className="text-emerald-700 dark:text-emerald-400 font-semibold">
+            SEBI Dec 7, 2026 F&amp;O Rule · Expiry Settlement: 3:00 PM – 3:30 PM VWAP (replaces closing auction)
+          </span>
+          <span className="text-blue-700 dark:text-blue-300">
+            Cut-Offs: Expiring Index 3:30 PM · Non-Expiring Index &amp; Stock F&amp;O (incl. expiry days) 3:45 PM IST
+          </span>
+        </div>
       </div>
 
       {/* F&O Analytics Strip */}

@@ -100,7 +100,7 @@ export const ReportsAndAlertsView: React.FC<ReportsAndAlertsViewProps> = ({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'meridian-quant-tax-statement-2026.json';
+    a.download = 'infinity-tax-statement-2026.json';
     a.click();
     URL.revokeObjectURL(url);
   };

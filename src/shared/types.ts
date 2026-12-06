@@ -578,6 +578,10 @@ export interface ExchangeSessionStatus {
   nextTransitionText: string;
   activeHoliday: ExchangeHolidayEntry | null;
   benchmarkSymbol: string;
+  subSessionLabel?: string;
+  allowedOrderTypes?: Array<'MARKET' | 'LIMIT'>;
+  settlementMethodLabel?: string;
+  fnoCutoffLabel?: string;
 }
 
 export interface GlobalMarketsCalendarSnapshot {

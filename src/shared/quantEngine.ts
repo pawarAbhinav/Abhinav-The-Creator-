@@ -1370,6 +1370,49 @@ export function computeSMA(values: number[], period: number): (number | null)[] 
   return result;
 }
 
+const IST_VWAP_DATE_FMT = new Intl.DateTimeFormat('en-CA', {
+  timeZone: 'Asia/Kolkata',
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+
+export function getVwapAnchorKey(unixSec: number, timeframe: Timeframe = '15m'): string {
+  const dateStr = IST_VWAP_DATE_FMT.format(new Date(unixSec * 1000)); // YYYY-MM-DD
+  if (timeframe === '1D') return dateStr.slice(0, 7); // Monthly anchor for Daily bars
+  if (timeframe === '1W' || timeframe === '1M') return dateStr.slice(0, 4); // Yearly anchor for Weekly/Monthly bars
+  return dateStr; // Daily IST session anchor for intraday charts
+}
+
+export function computeVWAP(
+  candles: CandleBar[],
+  timeframe: Timeframe = '15m'
+): (number | null)[] {
+  const result: (number | null)[] = new Array(candles.length).fill(null);
+  if (candles.length === 0) return result;
+
+  let prevKey = '';
+  let cumPV = 0;
+  let cumVol = 0;
+
+  for (let i = 0; i < candles.length; i++) {
+    const bar = candles[i];
+    const key = getVwapAnchorKey(bar.time, timeframe);
+    if (key !== prevKey) {
+      prevKey = key;
+      cumPV = 0;
+      cumVol = 0;
+    }
+    const typical = (bar.high + bar.low + bar.close) / 3;
+    const vol = typeof bar.volume === 'number' && Number.isFinite(bar.volume) && bar.volume > 0 ? bar.volume : 1;
+    cumPV += typical * vol;
+    cumVol += vol;
+    result[i] = cumVol > 0 ? cumPV / cumVol : typical;
+  }
+
+  return result;
+}
+
 export function computeBollinger(
   values: number[],
   period = 20,

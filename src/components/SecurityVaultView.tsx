@@ -1057,7 +1057,7 @@ export const SecurityVaultView: React.FC<SecurityVaultViewProps> = ({
           <div className="w-[340px] rounded-[28px] border-4 border-slate-800 dark:border-slate-700 bg-slate-50 dark:bg-[#0B111E] p-4 shadow-xl space-y-3">
             <div className="flex items-center justify-between text-xs border-b border-slate-200 dark:border-slate-800 pb-2">
               <span className="font-display font-bold text-slate-900 dark:text-white">
-                Meridian Mobile
+                Infinity Mobile
               </span>
               <span className="font-mono text-emerald-600 dark:text-emerald-400">Synced</span>
             </div>

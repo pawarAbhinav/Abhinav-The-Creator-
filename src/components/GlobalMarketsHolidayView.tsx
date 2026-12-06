@@ -259,6 +259,52 @@ export const GlobalMarketsHolidayView: React.FC<GlobalMarketsHolidayViewProps> =
         </div>
       </div>
 
+      {/* SEBI Revised CAS & F&O Session Schedule (From Dec 7, 2026) */}
+      <div className="bg-white dark:bg-[#111827] border border-blue-500/30 rounded-xl p-4 space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-bold uppercase tracking-wide text-slate-900 dark:text-white">
+            SEBI Revised CAS &amp; F&amp;O Session Schedule (From Dec 7, 2026)
+          </h3>
+          <span className="text-[10.5px] font-mono px-2 py-0.5 rounded bg-blue-500/10 text-blue-700 dark:text-blue-300 border border-blue-500/25">
+            NSE / BSE Cash &amp; F&amp;O Live Clock Synced
+          </span>
+        </div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5 text-[11px]">
+          <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+            <div className="font-semibold text-emerald-700 dark:text-emerald-400">
+              VWAP F&amp;O Settlement (3:00–3:30 PM)
+            </div>
+            <div className="text-slate-600 dark:text-slate-300 mt-0.5">
+              Expiring stock &amp; index futures/options settle on 3:00–3:30 PM VWAP (replaces closing-auction price).
+            </div>
+          </div>
+          <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+            <div className="font-semibold text-blue-700 dark:text-blue-400">
+              10-Min Closing Auction (3:30–3:40 PM)
+            </div>
+            <div className="text-slate-600 dark:text-slate-300 mt-0.5 font-mono text-[10.5px]">
+              3:30–3:31 Ref/Transition · 3:31–3:36 Mkt+Limit · 3:36+ Limit-Only (Random close 3:38–3:40)
+            </div>
+          </div>
+          <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+            <div className="font-semibold text-indigo-700 dark:text-indigo-400">
+              F&amp;O Cut-Offs (3:30 PM / 3:45 PM)
+            </div>
+            <div className="text-slate-600 dark:text-slate-300 mt-0.5">
+              Expiring index F&amp;O stops at 3:30 PM; non-expiring index &amp; stock F&amp;O (incl. expiry days) run till 3:45 PM.
+            </div>
+          </div>
+          <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800">
+            <div className="font-semibold text-amber-700 dark:text-amber-400">
+              Post-Close Session (3:50–4:00 PM)
+            </div>
+            <div className="text-slate-600 dark:text-slate-300 mt-0.5">
+              Cash-market post-close trades execute at the final closing price between 3:50 PM and 4:00 PM IST.
+            </div>
+          </div>
+        </div>
+      </div>
+
       {/* Indian Exchanges Matrix */}
       <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
         <div className="p-4 border-b border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3">

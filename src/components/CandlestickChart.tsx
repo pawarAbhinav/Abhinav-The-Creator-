@@ -12,9 +12,11 @@ import {
   computeSupplyDemandZones,
   computeTraditionalPivotsAuto15,
   computeVolatilityIndex,
+  computeVWAP,
   formatNativePrice,
   formatPointDiff,
   getFuturesSymbol,
+  getVwapAnchorKey,
   isNonTradableSpotIndex,
 } from '../shared/quantEngine';
 import { ALL_TIMEFRAMES } from '../shared/types';
@@ -168,6 +170,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
 
   const [showEMA, setShowEMA] = useState(true);
   const [showSMA, setShowSMA] = useState(false);
+  const [showVWAP, setShowVWAP] = useState(true);
   const [showBB, setShowBB] = useState(true);
   const [showSupertrend, setShowSupertrend] = useState(true);
   const [showIchimoku, setShowIchimoku] = useState(true);
@@ -243,6 +246,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       pivots15: computeTraditionalPivotsAuto15(candles, 15),
       supplyDemand: computeSupplyDemandZones(candles),
       volSma9: computeSMA(volumes, 9),
+      vwap: computeVWAP(candles, timeframe),
     };
   }, [candles, timeframe]);
 
@@ -279,6 +283,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       },
       volatilityIdx: fullIndicators.volatilityIdx.slice(sliceStart, sliceEnd),
       volSma9: fullIndicators.volSma9.slice(sliceStart, sliceEnd),
+      vwap: fullIndicators.vwap.slice(sliceStart, sliceEnd),
       pivots15: fullIndicators.pivots15,
       supplyDemand: fullIndicators.supplyDemand,
     }),
@@ -334,6 +339,13 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
       if (showVolSMA) {
         const vs = indicators.volSma9[i];
         if (vs !== null) maxV = Math.max(maxV, vs);
+      }
+      if (showVWAP) {
+        const vw = indicators.vwap[i];
+        if (vw !== null) {
+          minP = Math.min(minP, vw);
+          maxP = Math.max(maxP, vw);
+        }
       }
       if (showBB) {
         const u = indicators.bb.upper[i];
@@ -392,6 +404,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     showSupertrend,
     showIchimoku,
     showVolSMA,
+    showVWAP,
     instrument.price,
     clampedEndOffset,
     activeTrade,
@@ -458,6 +471,31 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
     }
     return segments;
   }, [indicators.supertrend, minPrice, maxPrice, visibleCandles.length]);
+
+  // Session-anchored VWAP paths split cleanly on anchor resets (no cross-session jump lines)
+  const { vwapPaths, lastVwapPoint } = useMemo(() => {
+    const segments: string[] = [];
+    let currentKey = '';
+    let currentPath = '';
+    let lastPt: { x: number; y: number; val: number } | null = null;
+    for (let i = 0; i < visibleCandles.length; i++) {
+      const val = indicators.vwap[i];
+      if (val === null || !Number.isFinite(val)) continue;
+      const key = getVwapAnchorKey(visibleCandles[i].time, timeframe);
+      const x = xForIdx(i);
+      const y = yForPrice(val);
+      if (key !== currentKey) {
+        if (currentPath) segments.push(currentPath);
+        currentKey = key;
+        currentPath = `M ${x.toFixed(1)} ${y.toFixed(1)}`;
+      } else {
+        currentPath += ` L ${x.toFixed(1)} ${y.toFixed(1)}`;
+      }
+      lastPt = { x, y, val };
+    }
+    if (currentPath) segments.push(currentPath);
+    return { vwapPaths: segments, lastVwapPoint: lastPt };
+  }, [indicators.vwap, visibleCandles, timeframe, minPrice, maxPrice]);
 
   // Ichimoku Kumo Cloud segments (filled polygons colored bullish vs bearish)
   const ichimokuCloudPolygons = useMemo(() => {
@@ -555,6 +593,7 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
   const activeMacdSig = activeIdx >= 0 ? (indicators.macd.signal[activeIdx] ?? null) : null;
   const activeVix = activeIdx >= 0 ? (indicators.volatilityIdx[activeIdx] ?? null) : null;
   const activeVolSma9 = activeIdx >= 0 ? (indicators.volSma9[activeIdx] ?? null) : null;
+  const activeVwap = activeIdx >= 0 ? (indicators.vwap[activeIdx] ?? null) : null;
 
   const candleWidth = Math.max(
     2,
@@ -989,6 +1028,12 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
               'border-yellow-500/40 bg-yellow-500/10 text-yellow-700 dark:text-yellow-400'
             )}
             {indicatorToggleBtn(
+              'VWAP',
+              showVWAP,
+              () => setShowVWAP((v) => !v),
+              'border-pink-500/40 bg-pink-500/10 text-pink-600 dark:text-pink-400'
+            )}
+            {indicatorToggleBtn(
               'EMA 9/21',
               showEMA,
               () => setShowEMA((v) => !v),
@@ -1216,6 +1261,11 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
             {showPivots && indicators.pivots15 && (
               <span className="text-orange-600 dark:text-orange-400">
                 PP15 {formatPriceLabel(indicators.pivots15.pp)}
+              </span>
+            )}
+            {showVWAP && activeVwap != null && (
+              <span className="text-pink-600 dark:text-pink-400 font-semibold">
+                VWAP {formatPriceLabel(activeVwap)}
               </span>
             )}
             {showEMA && activeEma9 != null && (
@@ -1753,6 +1803,32 @@ export const CandlestickChart: React.FC<CandlestickChartProps> = ({
                   stroke="#a855f7"
                   strokeWidth="1.5"
                 />
+              )}
+
+              {/* Session-Anchored VWAP Overlay */}
+              {showVWAP &&
+                vwapPaths.map((d, idx) => (
+                  <path
+                    key={`vwap-${idx}`}
+                    d={d}
+                    fill="none"
+                    stroke="#ec4899"
+                    strokeWidth="2"
+                    strokeOpacity="0.95"
+                  />
+                ))}
+              {showVWAP && lastVwapPoint && (
+                <text
+                  x={width - padRight - 4}
+                  y={Math.max(padTop + 11, Math.min(plotBottom - 4, lastVwapPoint.y - 4))}
+                  textAnchor="end"
+                  fontSize="9"
+                  fontWeight="700"
+                  fill="#ec4899"
+                  className="font-mono"
+                >
+                  VWAP {formatPriceLabel(lastVwapPoint.val)}
+                </text>
               )}
 
               {/* Execution Markers */}

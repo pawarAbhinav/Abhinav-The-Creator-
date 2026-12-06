@@ -13,7 +13,7 @@ export const EXCHANGE_SCHEDULES: ExchangeScheduleConfig[] = [
     region: 'India',
     timeZone: 'Asia/Kolkata',
     tzAbbr: 'IST',
-    dailyHoursAMPM: '09:15 AM – 03:30 PM IST',
+    dailyHoursAMPM: '09:15 AM – 03:30 PM IST (CAS 03:30–03:40 · Post 03:50–04:00)',
     openMinutes: 9 * 60 + 15,
     closeMinutes: 15 * 60 + 30,
     benchmarkSymbol: 'NIFTY50',
@@ -26,9 +26,9 @@ export const EXCHANGE_SCHEDULES: ExchangeScheduleConfig[] = [
     region: 'India',
     timeZone: 'Asia/Kolkata',
     tzAbbr: 'IST',
-    dailyHoursAMPM: '09:15 AM – 03:30 PM IST',
+    dailyHoursAMPM: '09:15 AM – 03:45 PM IST (Expiring Idx 03:30 PM)',
     openMinutes: 9 * 60 + 15,
-    closeMinutes: 15 * 60 + 30,
+    closeMinutes: 15 * 60 + 45,
     benchmarkSymbol: 'NIFTY_FUT',
   },
   {
@@ -39,7 +39,7 @@ export const EXCHANGE_SCHEDULES: ExchangeScheduleConfig[] = [
     region: 'India',
     timeZone: 'Asia/Kolkata',
     tzAbbr: 'IST',
-    dailyHoursAMPM: '09:15 AM – 03:30 PM IST',
+    dailyHoursAMPM: '09:15 AM – 03:30 PM IST (CAS 03:30–03:40 · Post 03:50–04:00)',
     openMinutes: 9 * 60 + 15,
     closeMinutes: 15 * 60 + 30,
     benchmarkSymbol: 'SENSEX',
@@ -702,14 +702,46 @@ export function getExchangeSessionStatus(
       isOpen: true,
       status: matchingHoliday?.marketAction === 'EARLY_CLOSE' ? 'EARLY_CLOSE' : 'OPEN',
       statusLabel:
-        matchingHoliday?.marketAction === 'EARLY_CLOSE' ? 'Open (Early Close)' : 'Open',
-      statusReason: holidaySessionTag || 'Regular Trading Session',
+        cfg.exchange === 'NFO' && clock.minutes >= 15 * 60 + 30
+          ? 'Open (F&O Extended)'
+          : matchingHoliday?.marketAction === 'EARLY_CLOSE'
+          ? 'Open (Early Close)'
+          : 'Open',
+      statusReason:
+        holidaySessionTag ||
+        (cfg.exchange === 'NFO' && clock.minutes >= 15 * 60 + 30
+          ? 'Expiring Index F&O closed at 3:30 PM · Non-Expiring Index & Stock F&O active until 3:45 PM'
+          : cfg.exchange === 'NFO' && clock.minutes >= 15 * 60
+          ? 'F&O VWAP Expiry Settlement Window (3:00–3:30 PM VWAP active)'
+          : 'Regular Trading Session'),
       nextTransitionText: `${nextVerb} at ${formatMinutesToAMPM(
         nextBreakOrClose,
         effectiveTz
       )} (${formatCountdown(nextBreakOrClose - clock.minutes)})`,
       activeHoliday: matchingHoliday,
       benchmarkSymbol: cfg.benchmarkSymbol,
+      ...(cfg.exchange === 'NFO'
+        ? {
+            subSessionLabel:
+              clock.minutes >= 15 * 60 + 30
+                ? 'Extended F&O (Non-Expiring Index & Stock F&O until 3:45 PM)'
+                : clock.minutes >= 15 * 60
+                ? '3:00–3:30 PM Expiry VWAP Settlement Calculation Window'
+                : 'Regular F&O Continuous Session',
+            allowedOrderTypes: ['MARKET', 'LIMIT'] as Array<'MARKET' | 'LIMIT'>,
+            settlementMethodLabel: 'Expiring F&O settles on 3:00–3:30 PM VWAP (SEBI Dec 7, 2026)',
+            fnoCutoffLabel: 'Expiring Index 3:30 PM · Non-Expiring Index & Stock F&O 3:45 PM',
+          }
+        : cfg.exchange === 'NSE' || cfg.exchange === 'BSE'
+        ? {
+            subSessionLabel:
+              clock.minutes >= 15 * 60
+                ? 'Pre-CAS Cash Session (10-Min CAS begins at 3:30 PM)'
+                : 'Regular Cash Continuous Session',
+            allowedOrderTypes: ['MARKET', 'LIMIT'] as Array<'MARKET' | 'LIMIT'>,
+            settlementMethodLabel: 'Closing price via 10-Min CAS (3:30–3:40 PM)',
+          }
+        : {}),
     };
   }
 
@@ -743,6 +775,154 @@ export function getExchangeSessionStatus(
     };
   }
 
+  // SEBI Revised 10-Minute Closing Auction (3:30–3:40 PM) & Post-Close Session (3:50–4:00 PM) for Cash NSE / BSE
+  if (
+    (cfg.exchange === 'NSE' || cfg.exchange === 'BSE') &&
+    !matchingHoliday &&
+    clock.minutes >= 15 * 60 + 30 &&
+    clock.minutes < 16 * 60
+  ) {
+    if (clock.minutes < 15 * 60 + 31) {
+      return {
+        exchange: cfg.exchange,
+        name: cfg.name,
+        country: cfg.country,
+        countryCode: cfg.countryCode,
+        region: cfg.region,
+        timeZone: cfg.timeZone,
+        tzAbbr: effectiveTz,
+        localDate: clock.localDate,
+        localTimeAMPM: clock.localTimeAMPM,
+        localDay: clock.weekday,
+        dailyHoursAMPM: cfg.dailyHoursAMPM,
+        todayHoursAMPM,
+        isOpen: false,
+        status: 'CLOSED',
+        statusLabel: 'CAS Ref / Transition',
+        statusReason:
+          '10-Min CAS Phase 1 (3:30–3:31 PM): Reference price calculation & order transition',
+        nextTransitionText: 'CAS Market & Limit orders open at 03:31 PM IST',
+        activeHoliday: matchingHoliday,
+        benchmarkSymbol: cfg.benchmarkSymbol,
+        subSessionLabel: 'CAS 3:30–3:31 PM · Ref Price & Order Transition',
+        allowedOrderTypes: [],
+        settlementMethodLabel: '10-Min Closing Auction (3:30–3:40 PM)',
+      };
+    }
+    if (clock.minutes < 15 * 60 + 36) {
+      return {
+        exchange: cfg.exchange,
+        name: cfg.name,
+        country: cfg.country,
+        countryCode: cfg.countryCode,
+        region: cfg.region,
+        timeZone: cfg.timeZone,
+        tzAbbr: effectiveTz,
+        localDate: clock.localDate,
+        localTimeAMPM: clock.localTimeAMPM,
+        localDay: clock.weekday,
+        dailyHoursAMPM: cfg.dailyHoursAMPM,
+        todayHoursAMPM,
+        isOpen: true,
+        status: 'OPEN',
+        statusLabel: '10-Min CAS Open',
+        statusReason:
+          '10-Min CAS Phase 2 (3:31–3:36 PM): Market & Limit orders can be placed, modified or cancelled',
+        nextTransitionText: `Limit-only window at 03:36 PM IST (${formatCountdown(
+          15 * 60 + 36 - clock.minutes
+        )})`,
+        activeHoliday: matchingHoliday,
+        benchmarkSymbol: cfg.benchmarkSymbol,
+        subSessionLabel: 'CAS 3:31–3:36 PM · Market & Limit Place/Modify/Cancel',
+        allowedOrderTypes: ['MARKET', 'LIMIT'],
+        settlementMethodLabel: '10-Min Closing Auction (3:30–3:40 PM)',
+      };
+    }
+    if (clock.minutes < 15 * 60 + 40) {
+      return {
+        exchange: cfg.exchange,
+        name: cfg.name,
+        country: cfg.country,
+        countryCode: cfg.countryCode,
+        region: cfg.region,
+        timeZone: cfg.timeZone,
+        tzAbbr: effectiveTz,
+        localDate: clock.localDate,
+        localTimeAMPM: clock.localTimeAMPM,
+        localDay: clock.weekday,
+        dailyHoursAMPM: cfg.dailyHoursAMPM,
+        todayHoursAMPM,
+        isOpen: true,
+        status: 'OPEN',
+        statusLabel: 'CAS Limit-Only',
+        statusReason:
+          '10-Min CAS Phase 3 (3:36–3:40 PM): Limit orders ONLY · Random close between 3:38 & 3:40 PM',
+        nextTransitionText: `Random close window 03:38–03:40 PM IST (${formatCountdown(
+          15 * 60 + 40 - clock.minutes
+        )})`,
+        activeHoliday: matchingHoliday,
+        benchmarkSymbol: cfg.benchmarkSymbol,
+        subSessionLabel: 'CAS 3:36–3:40 PM · Limit Only (Random Close 3:38–3:40 PM)',
+        allowedOrderTypes: ['LIMIT'],
+        settlementMethodLabel: '10-Min Closing Auction (3:30–3:40 PM)',
+      };
+    }
+    if (clock.minutes < 15 * 60 + 50) {
+      return {
+        exchange: cfg.exchange,
+        name: cfg.name,
+        country: cfg.country,
+        countryCode: cfg.countryCode,
+        region: cfg.region,
+        timeZone: cfg.timeZone,
+        tzAbbr: effectiveTz,
+        localDate: clock.localDate,
+        localTimeAMPM: clock.localTimeAMPM,
+        localDay: clock.weekday,
+        dailyHoursAMPM: cfg.dailyHoursAMPM,
+        todayHoursAMPM,
+        isOpen: false,
+        status: 'CLOSED',
+        statusLabel: 'CAS Finalized',
+        statusReason: 'Closing Auction concluded (3:40 PM) · Post-Close session starts at 3:50 PM IST',
+        nextTransitionText: `Post-Close opens at 03:50 PM IST (${formatCountdown(
+          15 * 60 + 50 - clock.minutes
+        )})`,
+        activeHoliday: matchingHoliday,
+        benchmarkSymbol: cfg.benchmarkSymbol,
+        subSessionLabel: 'CAS Complete · Waiting for 3:50 PM Post-Close',
+        allowedOrderTypes: [],
+        settlementMethodLabel: 'Final Closing Auction Price Locked',
+      };
+    }
+    // 3:50 PM - 4:00 PM Post-Close Session
+    return {
+      exchange: cfg.exchange,
+      name: cfg.name,
+      country: cfg.country,
+      countryCode: cfg.countryCode,
+      region: cfg.region,
+      timeZone: cfg.timeZone,
+      tzAbbr: effectiveTz,
+      localDate: clock.localDate,
+      localTimeAMPM: clock.localTimeAMPM,
+      localDay: clock.weekday,
+      dailyHoursAMPM: cfg.dailyHoursAMPM,
+      todayHoursAMPM,
+      isOpen: true,
+      status: 'OPEN',
+      statusLabel: 'Post-Close Session',
+      statusReason:
+        'Post-Close Session (3:50–4:00 PM IST): Cash trades execute strictly at Final Closing Price',
+      nextTransitionText: `Closes at 04:00 PM IST (${formatCountdown(16 * 60 - clock.minutes)})`,
+      activeHoliday: matchingHoliday,
+      benchmarkSymbol: cfg.benchmarkSymbol,
+      subSessionLabel: 'Post-Close 3:50–4:00 PM · Final Closing Price Only',
+      allowedOrderTypes: ['LIMIT'],
+      settlementMethodLabel: 'Final Closing Price Execution (3:50–4:00 PM)',
+    };
+  }
+
   // After market close
   return {
     exchange: cfg.exchange,
@@ -766,6 +946,16 @@ export function getExchangeSessionStatus(
     nextTransitionText: `Next open at ${formatMinutesToAMPM(cfg.openMinutes, effectiveTz)}`,
     activeHoliday: matchingHoliday,
     benchmarkSymbol: cfg.benchmarkSymbol,
+    ...(cfg.exchange === 'NFO'
+      ? {
+          settlementMethodLabel: 'Expiring F&O settles on 3:00–3:30 PM VWAP (SEBI Dec 7, 2026)',
+          fnoCutoffLabel: 'Expiring Index 3:30 PM · Non-Expiring Index & Stock F&O 3:45 PM',
+        }
+      : cfg.exchange === 'NSE' || cfg.exchange === 'BSE'
+      ? {
+          settlementMethodLabel: '10-Min CAS (3:30–3:40 PM) · Post-Close (3:50–4:00 PM)',
+        }
+      : {}),
   };
 }
 
@@ -776,3 +966,343 @@ export function isExchangeOpenWithHolidays(
 ): boolean {
   return getExchangeSessionStatus(exchange, now, holidays).isOpen;
 }
+
+export type SebiCasFnoPhase =
+  | 'PRE_MARKET'
+  | 'REGULAR_CONTINUOUS'
+  | 'VWAP_SETTLEMENT_WINDOW'
+  | 'CAS_TRANSITION'
+  | 'CAS_MARKET_LIMIT'
+  | 'CAS_LIMIT_ONLY_RANDOM_CLOSE'
+  | 'FNO_EXTENDED_WINDOW'
+  | 'CAS_BUFFER'
+  | 'POST_CLOSE_SESSION'
+  | 'CLOSED';
+
+export interface SebiCasFnoSessionState {
+  effectiveFrom: '2026-12-07';
+  isEffectiveByClock: boolean;
+  istDate: string;
+  istMinutes: number;
+  istTimeLabel: string;
+  phase: SebiCasFnoPhase;
+  phaseLabel: string;
+  orderEntryAllowed: boolean;
+  allowedOrderTypes: Array<'MARKET' | 'LIMIT'>;
+  settlementBasis: string;
+  fnoCutoffSummary: string;
+  detailMessage: string;
+}
+
+export function getCurrentIstClock(now: Date = new Date()): {
+  istDate: string;
+  istMinutes: number;
+  istTimeLabel: string;
+} {
+  const parts = getZonedClockParts('Asia/Kolkata', now);
+  return {
+    istDate: parts.localDate,
+    istMinutes: parts.minutes,
+    istTimeLabel: `${parts.localTimeAMPM} IST`,
+  };
+}
+
+export function getSebiCasAndFnoSessionState(params?: {
+  now?: Date;
+  overrideIstMinutes?: number | null;
+  instrumentType?: 'CASH_EQUITY' | 'INDEX_DERIVATIVE' | 'STOCK_DERIVATIVE' | 'COMMODITY_CURRENCY';
+  isExpiringToday?: boolean;
+}): SebiCasFnoSessionState {
+  const now = params?.now ?? new Date();
+  const clock = getZonedClockParts('Asia/Kolkata', now);
+  const istMinutes =
+    typeof params?.overrideIstMinutes === 'number' && Number.isFinite(params.overrideIstMinutes)
+      ? Math.max(0, Math.min(1439, Math.round(params.overrideIstMinutes)))
+      : clock.minutes;
+  const instrumentType = params?.instrumentType ?? 'CASH_EQUITY';
+  const isExpiringToday = Boolean(params?.isExpiringToday);
+  const isEffectiveByClock = clock.localDate >= '2026-12-07';
+  const istTimeLabel =
+    typeof params?.overrideIstMinutes === 'number'
+      ? formatMinutesToAMPM(istMinutes, 'IST')
+      : `${clock.localTimeAMPM} IST`;
+
+  const fnoCutoffSummary =
+    'Expiring Index Derivatives stop at 3:30 PM IST · Non-Expiring Index & Stock Derivatives (incl. expiry days) run until 3:45 PM IST';
+
+  if (instrumentType === 'COMMODITY_CURRENCY') {
+    return {
+      effectiveFrom: '2026-12-07',
+      isEffectiveByClock,
+      istDate: clock.localDate,
+      istMinutes,
+      istTimeLabel,
+      phase: 'REGULAR_CONTINUOUS',
+      phaseLabel: 'MCX / CDS Regulated Session',
+      orderEntryAllowed: true,
+      allowedOrderTypes: ['MARKET', 'LIMIT'],
+      settlementBasis: 'Exchange Commodity / Currency Settlement Schedule',
+      fnoCutoffSummary: 'MCX 09:00 AM–11:30 PM IST · NSE-CDS 09:00 AM–05:00 PM IST',
+      detailMessage: 'MCX & NSE-CDS follow their extended commodity/currency exchange trading windows.',
+    };
+  }
+
+  // F&O Rules (Index & Stock Derivatives)
+  if (instrumentType === 'INDEX_DERIVATIVE' || instrumentType === 'STOCK_DERIVATIVE') {
+    const settlementBasis =
+      '3:00 PM – 3:30 PM VWAP (Expiring Stock & Index Futures/Options — replaces closing auction price)';
+
+    if (istMinutes < 9 * 60 + 15) {
+      return {
+        effectiveFrom: '2026-12-07',
+        isEffectiveByClock,
+        istDate: clock.localDate,
+        istMinutes,
+        istTimeLabel,
+        phase: 'PRE_MARKET',
+        phaseLabel: 'Pre-Market (F&O Opens 09:15 AM IST)',
+        orderEntryAllowed: true,
+        allowedOrderTypes: ['MARKET', 'LIMIT'],
+        settlementBasis,
+        fnoCutoffSummary,
+        detailMessage: 'Pre-open queue; continuous F&O opens at 09:15 AM IST.',
+      };
+    }
+
+    if (istMinutes < 15 * 60) {
+      return {
+        effectiveFrom: '2026-12-07',
+        isEffectiveByClock,
+        istDate: clock.localDate,
+        istMinutes,
+        istTimeLabel,
+        phase: 'REGULAR_CONTINUOUS',
+        phaseLabel: 'Regular F&O Trading (09:15 AM – 03:30 PM IST)',
+        orderEntryAllowed: true,
+        allowedOrderTypes: ['MARKET', 'LIMIT'],
+        settlementBasis,
+        fnoCutoffSummary,
+        detailMessage:
+          'All Index & Stock Futures/Options active. Expiry settlement VWAP window runs 3:00 PM – 3:30 PM IST.',
+      };
+    }
+
+    if (istMinutes < 15 * 60 + 30) {
+      return {
+        effectiveFrom: '2026-12-07',
+        isEffectiveByClock,
+        istDate: clock.localDate,
+        istMinutes,
+        istTimeLabel,
+        phase: 'VWAP_SETTLEMENT_WINDOW',
+        phaseLabel: 'F&O Expiry VWAP Settlement Window (3:00 PM – 3:30 PM IST)',
+        orderEntryAllowed: true,
+        allowedOrderTypes: ['MARKET', 'LIMIT'],
+        settlementBasis,
+        fnoCutoffSummary,
+        detailMessage: isExpiringToday
+          ? 'Expiring contract is inside the 3:00–3:30 PM VWAP settlement averaging window. Expiring Index Derivatives stop at 3:30 PM.'
+          : '3:00–3:30 PM VWAP window active for expiring contracts; this non-expiring/stock contract continues trading until 3:45 PM IST.',
+      };
+    }
+
+    if (istMinutes < 15 * 60 + 45) {
+      if (instrumentType === 'INDEX_DERIVATIVE' && isExpiringToday) {
+        return {
+          effectiveFrom: '2026-12-07',
+          isEffectiveByClock,
+          istDate: clock.localDate,
+          istMinutes,
+          istTimeLabel,
+          phase: 'CLOSED',
+          phaseLabel: 'Expiring Index F&O Cut-Off Reached (Stopped at 3:30 PM IST)',
+          orderEntryAllowed: false,
+          allowedOrderTypes: [],
+          settlementBasis,
+          fnoCutoffSummary,
+          detailMessage:
+            'SEBI Dec 7, 2026 Rule: Expiring index derivatives stop trading at 3:30 PM IST and settle on the 3:00–3:30 PM VWAP. Only non-expiring index F&O and stock F&O trade until 3:45 PM.',
+        };
+      }
+      return {
+        effectiveFrom: '2026-12-07',
+        isEffectiveByClock,
+        istDate: clock.localDate,
+        istMinutes,
+        istTimeLabel,
+        phase: 'FNO_EXTENDED_WINDOW',
+        phaseLabel: 'Extended F&O Session (3:30 PM – 3:45 PM IST)',
+        orderEntryAllowed: true,
+        allowedOrderTypes: ['MARKET', 'LIMIT'],
+        settlementBasis,
+        fnoCutoffSummary,
+        detailMessage:
+          instrumentType === 'STOCK_DERIVATIVE'
+            ? 'Permitted until 3:45 PM IST (Stock Futures & Options remain open until 3:45 PM even on expiry days; expiring contracts settle at 3:00–3:30 PM VWAP).'
+            : 'Permitted until 3:45 PM IST (Non-expiring Index Derivatives continue trading after 3:30 PM while expiring index contracts stopped at 3:30 PM).',
+      };
+    }
+
+    return {
+      effectiveFrom: '2026-12-07',
+      isEffectiveByClock,
+      istDate: clock.localDate,
+      istMinutes,
+      istTimeLabel,
+      phase: 'CLOSED',
+      phaseLabel: 'F&O Market Closed (After 3:45 PM IST)',
+      orderEntryAllowed: false,
+      allowedOrderTypes: [],
+      settlementBasis,
+      fnoCutoffSummary,
+      detailMessage: 'All F&O trading closed at 3:45 PM IST (Expiring Index stopped at 3:30 PM).',
+    };
+  }
+
+  // CASH_EQUITY Rules (Regular 9:15-3:30 + 10-Min CAS 3:30-3:40 + Post-Close 3:50-4:00)
+  const cashSettlementBasis =
+    '10-Min Closing Auction (3:30–3:40 PM IST) · Post-Close at Final Closing Price (3:50–4:00 PM IST)';
+
+  if (istMinutes < 9 * 60 + 15) {
+    return {
+      effectiveFrom: '2026-12-07',
+      isEffectiveByClock,
+      istDate: clock.localDate,
+      istMinutes,
+      istTimeLabel,
+      phase: 'PRE_MARKET',
+      phaseLabel: 'Pre-Market Session',
+      orderEntryAllowed: true,
+      allowedOrderTypes: ['MARKET', 'LIMIT'],
+      settlementBasis: cashSettlementBasis,
+      fnoCutoffSummary,
+      detailMessage: 'Cash market opens at 09:15 AM IST.',
+    };
+  }
+
+  if (istMinutes < 15 * 60 + 30) {
+    return {
+      effectiveFrom: '2026-12-07',
+      isEffectiveByClock,
+      istDate: clock.localDate,
+      istMinutes,
+      istTimeLabel,
+      phase: 'REGULAR_CONTINUOUS',
+      phaseLabel: 'Regular Cash Session (09:15 AM – 03:30 PM IST)',
+      orderEntryAllowed: true,
+      allowedOrderTypes: ['MARKET', 'LIMIT'],
+      settlementBasis: cashSettlementBasis,
+      fnoCutoffSummary,
+      detailMessage:
+        istMinutes >= 15 * 60
+          ? 'Regular cash trading runs until 3:30 PM (3:00–3:30 PM VWAP is concurrently recorded for F&O expiry settlement), followed by 10-Min CAS at 3:30 PM.'
+          : 'Regular continuous cash-market trading active until 3:30 PM IST.',
+    };
+  }
+
+  if (istMinutes < 15 * 60 + 31) {
+    return {
+      effectiveFrom: '2026-12-07',
+      isEffectiveByClock,
+      istDate: clock.localDate,
+      istMinutes,
+      istTimeLabel,
+      phase: 'CAS_TRANSITION',
+      phaseLabel: '10-Min CAS Phase 1 · Reference Price & Transition (3:30 – 3:31 PM)',
+      orderEntryAllowed: false,
+      allowedOrderTypes: [],
+      settlementBasis: cashSettlementBasis,
+      fnoCutoffSummary,
+      detailMessage:
+        '3:30 PM – 3:31 PM IST: Exchange calculates reference price and transitions eligible F&O stock orders into the 10-minute Closing Auction Session. New order entry paused for 1 minute.',
+    };
+  }
+
+  if (istMinutes < 15 * 60 + 36) {
+    return {
+      effectiveFrom: '2026-12-07',
+      isEffectiveByClock,
+      istDate: clock.localDate,
+      istMinutes,
+      istTimeLabel,
+      phase: 'CAS_MARKET_LIMIT',
+      phaseLabel: '10-Min CAS Phase 2 · Market & Limit Orders Open (3:31 – 3:36 PM)',
+      orderEntryAllowed: true,
+      allowedOrderTypes: ['MARKET', 'LIMIT'],
+      settlementBasis: cashSettlementBasis,
+      fnoCutoffSummary,
+      detailMessage:
+        '3:31 PM – 3:36 PM IST: Both Market and Limit orders can be placed, modified, or cancelled in the 10-minute Closing Auction.',
+    };
+  }
+
+  if (istMinutes < 15 * 60 + 40) {
+    return {
+      effectiveFrom: '2026-12-07',
+      isEffectiveByClock,
+      istDate: clock.localDate,
+      istMinutes,
+      istTimeLabel,
+      phase: 'CAS_LIMIT_ONLY_RANDOM_CLOSE',
+      phaseLabel: '10-Min CAS Phase 3 · Limit Orders Only · Random Close 3:38–3:40 PM',
+      orderEntryAllowed: true,
+      allowedOrderTypes: ['LIMIT'],
+      settlementBasis: cashSettlementBasis,
+      fnoCutoffSummary,
+      detailMessage:
+        '3:36 PM onwards: Market orders are prohibited. Limit orders ONLY; order entry closes randomly between 3:38 PM and 3:40 PM IST.',
+    };
+  }
+
+  if (istMinutes < 15 * 60 + 50) {
+    return {
+      effectiveFrom: '2026-12-07',
+      isEffectiveByClock,
+      istDate: clock.localDate,
+      istMinutes,
+      istTimeLabel,
+      phase: 'CAS_BUFFER',
+      phaseLabel: 'CAS Concluded · Waiting for Post-Close (3:40 – 3:50 PM)',
+      orderEntryAllowed: false,
+      allowedOrderTypes: [],
+      settlementBasis: cashSettlementBasis,
+      fnoCutoffSummary,
+      detailMessage:
+        '10-Min Closing Auction ended (3:38–3:40 PM random close). Cash Post-Close Session opens at 3:50 PM IST.',
+    };
+  }
+
+  if (istMinutes < 16 * 60) {
+    return {
+      effectiveFrom: '2026-12-07',
+      isEffectiveByClock,
+      istDate: clock.localDate,
+      istMinutes,
+      istTimeLabel,
+      phase: 'POST_CLOSE_SESSION',
+      phaseLabel: 'Cash Post-Close Session · Final Closing Price (3:50 – 4:00 PM)',
+      orderEntryAllowed: true,
+      allowedOrderTypes: ['LIMIT'],
+      settlementBasis: 'Trades execute strictly at Final Closing Auction Price',
+      fnoCutoffSummary,
+      detailMessage:
+        '3:50 PM – 4:00 PM IST: Cash-market post-close trades execute strictly at the final closing price (Limit / Fixed Close Price only).',
+    };
+  }
+
+  return {
+    effectiveFrom: '2026-12-07',
+    isEffectiveByClock,
+    istDate: clock.localDate,
+    istMinutes,
+    istTimeLabel,
+    phase: 'CLOSED',
+    phaseLabel: 'Cash Market Closed (After 4:00 PM IST)',
+    orderEntryAllowed: false,
+    allowedOrderTypes: [],
+    settlementBasis: cashSettlementBasis,
+    fnoCutoffSummary,
+    detailMessage: 'Cash market & post-close session concluded at 4:00 PM IST.',
+  };
+}
+

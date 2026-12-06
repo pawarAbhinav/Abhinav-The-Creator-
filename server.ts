@@ -30,6 +30,10 @@ import { getLiveIpoDetail, getLiveIpoFeed } from './server/ipoService';
 import { getLiquidityConvergenceSnapshot } from './server/liquidityService';
 import { generateAiTradeScan } from './server/aiTradeService';
 import {
+  getLiveSebiRulesSnapshot,
+  startSebiAutoSyncScheduler,
+} from './server/sebiAutoSyncService';
+import {
   BASE_EXCHANGE_HOLIDAYS,
   EXCHANGE_SCHEDULES,
   getExchangeSessionStatus,
@@ -4083,20 +4087,34 @@ async function startServer() {
     res.status(201).json({ trade, fill });
   });
 
-  // SEBI Active & Upcoming Regulatory Rules Feed
-  app.get('/api/sebi/rules', (_req, res) => {
-    res.json({
-      rules: SEBI_RULES_CATALOG,
-      benchmarks: MAIN_BENCHMARK_INDICES_META,
-      policy: {
-        spotIndexDirectTradingAllowed: false,
-        flatBrokerageINR: 20,
-        maxRetailOpsPerSec: 10,
-        minFnoNotionalINR: 1_500_000,
-        weeklyExpiryBenchmarks: ['NIFTY50', 'SENSEX'],
-        monthlyOnlyIndices: ['BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'BANKEX'],
-      },
-    });
+  // SEBI Active & Upcoming Regulatory Rules Feed (Autonomous Live Sync)
+  app.get('/api/sebi/rules', async (req, res) => {
+    try {
+      const refresh = req.query.refresh === '1' || req.query.refresh === 'true';
+      const snap = await getLiveSebiRulesSnapshot(refresh);
+      res.json(snap);
+    } catch {
+      res.json({
+        rules: SEBI_RULES_CATALOG,
+        benchmarks: MAIN_BENCHMARK_INDICES_META,
+        policy: {
+          spotIndexDirectTradingAllowed: false,
+          flatBrokerageINR: 20,
+          maxRetailOpsPerSec: 10,
+          minFnoNotionalINR: 1_500_000,
+          weeklyExpiryBenchmarks: ['NIFTY50', 'SENSEX'],
+          monthlyOnlyIndices: ['BANKNIFTY', 'FINNIFTY', 'MIDCPNIFTY', 'BANKEX'],
+        },
+        autoSync: {
+          enabled: true,
+          mode: 'AUTONOMOUS_NO_CONFIRMATION',
+          lastSyncedAt: new Date().toISOString(),
+          nextSyncAt: new Date(Date.now() + 15 * 60_000).toISOString(),
+          sources: ['Built-in SEBI / NSE / BSE Rulebook'],
+          autoDetectedCount: 0,
+        },
+      });
+    }
   });
 
   // Live Indian IPO Feed (Ongoing, Upcoming & Launched/Listed from Web)
@@ -5188,7 +5206,7 @@ async function startServer() {
     const currentCode = generateTOTP(base32Secret, 0);
     res.json({
       base32Secret,
-      otpauthUri: `otpauth://totp/MeridianQuant:Trader?secret=${base32Secret}&issuer=MeridianQuant`,
+      otpauthUri: `otpauth://totp/Infinity:Trader?secret=${base32Secret}&issuer=Infinity`,
       currentVerificationPreview: currentCode,
     });
   });
@@ -5750,7 +5768,7 @@ async function startServer() {
       );
       const csv = [headers.join(','), ...rows].join('\n');
       res.setHeader('Content-Type', 'text/csv; charset=utf-8');
-      res.setHeader('Content-Disposition', 'attachment; filename="meridian-quant-tax-ledger-2026.csv"');
+      res.setHeader('Content-Disposition', 'attachment; filename="infinity-tax-ledger-2026.csv"');
       res.send(csv);
       return;
     }
@@ -5797,7 +5815,7 @@ async function startServer() {
   }
 
   httpServer.listen(PORT, '0.0.0.0', () => {
-    console.log(`Meridian Quant server listening on http://0.0.0.0:${PORT}`);
+    console.log(`Infinity server listening on http://0.0.0.0:${PORT}`);
 
     let closedStep = 0;
     const scheduleNextLiveLoop = (delayMs: number) => {
@@ -5838,6 +5856,10 @@ async function startServer() {
     setInterval(() => {
       syncHolidayCalendar().catch(() => {});
     }, 6 * 60 * 60_000);
+
+    startSebiAutoSyncScheduler((sebiSnap) => {
+      broadcastSSE('sebiRulesUpdated', sebiSnap);
+    });
   });
 }
 

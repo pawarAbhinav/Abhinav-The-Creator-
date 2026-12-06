@@ -62,6 +62,10 @@ import {
   toUSD,
 } from './shared/quantEngine';
 import {
+  evaluateSebiOrderCompliance,
+  type SebiRulesSyncSnapshot,
+} from './shared/sebiRules';
+import {
   OPTION_PAYOFF_CATEGORIES,
   OPTION_PAYOFF_STRATEGIES,
   OPTION_PAYOFF_STRATEGY_MAP,
@@ -119,7 +123,7 @@ type FullScreenChartTarget =
   | { kind: 'MARKET_CHART' }
   | { kind: 'EQUITY_CURVE'; title: string; points: BacktestPoint[] };
 
-const AVATAR_URL = '/src/assets/images/avatar_quant_trader_1795251650487.jpg';
+const AVATAR_URL = '/assets/aistudio/file_000000004a3882118c377b8836a194aa-EDIT_4d0df4ce.jpg';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>('OVERVIEW');
@@ -204,6 +208,8 @@ export default function App() {
   const [aiMinMovePct, setAiMinMovePct] = useState<number>(0.7);
   const [aiPreferredRatio, setAiPreferredRatio] = useState<AiTradeRiskRatio>('1:2');
   const [stagedAiSetup, setStagedAiSetup] = useState<AiTradeSetup | null>(null);
+  const [sebiSnapshot, setSebiSnapshot] = useState<SebiRulesSyncSnapshot | null>(null);
+  const [sebiLoading, setSebiLoading] = useState(false);
 
   // In-memory Bearer token (never localStorage/sessionStorage)
   const [authToken, setAuthToken] = useState<string | null>(null);
@@ -827,6 +833,22 @@ export default function App() {
     [aiMinMovePct, aiPreferredRatio]
   );
 
+  const loadSebiRules = useCallback(async (refresh = false) => {
+    setSebiLoading(true);
+    try {
+      const res = await fetch(`/api/sebi/rules${refresh ? '?refresh=1' : ''}`);
+      if (!res.ok) return;
+      const data = (await res.json()) as SebiRulesSyncSnapshot;
+      if (data && Array.isArray(data.rules)) {
+        setSebiSnapshot(data);
+      }
+    } catch {
+      // fallback gracefully to built-in SEBI rulebook
+    } finally {
+      setSebiLoading(false);
+    }
+  }, []);
+
   // Initial snapshot load
   useEffect(() => {
     const loadSnapshot = async () => {
@@ -867,7 +889,8 @@ export default function App() {
     loadFiiDii(false);
     loadDeepFiiDii(false);
     loadAiTrades(false, 0.7, '1:2');
-  }, [loadIpoFeed, loadFiiDii, loadDeepFiiDii, loadAiTrades]);
+    loadSebiRules(false);
+  }, [loadIpoFeed, loadFiiDii, loadDeepFiiDii, loadAiTrades, loadSebiRules]);
 
   // Keep Vault broker connections synced whenever Vault unlock state changes
   useEffect(() => {
@@ -1132,6 +1155,17 @@ export default function App() {
       }
     });
 
+    es.addEventListener('sebiRulesUpdated', (evt) => {
+      try {
+        const snap = JSON.parse((evt as MessageEvent).data) as SebiRulesSyncSnapshot;
+        if (snap && Array.isArray(snap.rules)) {
+          setSebiSnapshot(snap);
+        }
+      } catch {
+        // ignore malformed SEBI update event
+      }
+    });
+
     return () => {
       es.close();
     };
@@ -1347,8 +1381,21 @@ export default function App() {
       );
       return;
     }
+
     const qty = Math.max(1, Number(orderQty) || 1);
     const customPrice = orderType === 'LIMIT' && limitPrice ? Number(limitPrice) : undefined;
+    const casCheck = evaluateSebiOrderCompliance({
+      instrument: selectedInstrument,
+      quantity: qty,
+      price: customPrice || selectedInstrument.price,
+      isOptionOrder: false,
+      orderType,
+    });
+    if (!casCheck.allowed) {
+      setOrderError(casCheck.blockers[0] || 'Blocked by SEBI CAS / Market timing rule.');
+      return;
+    }
+
     const outcome = await placeOrder({
       symbol: selectedInstrument.symbol,
       side: orderSide,
@@ -1725,14 +1772,14 @@ export default function App() {
         {!avatarError ? (
           <img
             src={AVATAR_URL}
-            alt="Quantitative Desk Lead"
+            alt="Institutional Multi-Asset Desk"
             referrerPolicy="no-referrer"
             onError={() => setAvatarError(true)}
-            className="w-9 h-9 rounded-full object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+            className="w-9 h-9 rounded-full object-cover object-top border border-slate-200 dark:border-slate-700 shrink-0"
           />
         ) : (
           <div className="w-9 h-9 rounded-full bg-slate-200 dark:bg-slate-800 flex items-center justify-center text-xs font-semibold text-slate-700 dark:text-slate-200 shrink-0">
-            MQ
+            IN
           </div>
         )}
         <div className="min-w-0">
@@ -2039,7 +2086,7 @@ export default function App() {
             }}
             className="font-display text-lg font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap shrink-0"
           >
-            Meridian Quant
+            Infinity
           </a>
         </div>
 
@@ -3321,6 +3368,26 @@ export default function App() {
                                     ₹20.00 flat
                                   </span>
                                 </div>
+                                {(selectedExchangeSession.settlementMethodLabel ||
+                                  selectedExchangeSession.subSessionLabel) && (
+                                  <div className="mt-1.5 p-2 rounded-lg bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800 text-[10.5px] space-y-0.5">
+                                    {selectedExchangeSession.subSessionLabel && (
+                                      <div className="font-semibold text-blue-700 dark:text-blue-300">
+                                        {selectedExchangeSession.subSessionLabel}
+                                      </div>
+                                    )}
+                                    {selectedExchangeSession.settlementMethodLabel && (
+                                      <div className="text-slate-600 dark:text-slate-400">
+                                        {selectedExchangeSession.settlementMethodLabel}
+                                      </div>
+                                    )}
+                                    {selectedExchangeSession.fnoCutoffLabel && (
+                                      <div className="font-mono text-[10px] text-emerald-700 dark:text-emerald-400">
+                                        {selectedExchangeSession.fnoCutoffLabel}
+                                      </div>
+                                    )}
+                                  </div>
+                                )}
                               </div>
 
                               {/* Execution Routing: Safe Paper Desk vs Connected Zerodha / Angel One Demat */}
@@ -3811,6 +3878,9 @@ export default function App() {
           {activeTab === 'SEBI_RULES' && (
             <SebiComplianceView
               instruments={instruments}
+              sebiSnapshot={sebiSnapshot}
+              sebiLoading={sebiLoading}
+              onRefreshSebiRules={() => loadSebiRules(true)}
               onOpenInstrumentChart={(sym, fullScreen) => {
                 if (instruments.some((i) => i.symbol === sym)) {
                   selectBaseInstrument(sym);

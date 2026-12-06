@@ -1,13 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   CandlestickChart as CandleIcon,
   CheckCircle2,
   Clock,
+  ExternalLink,
+  RefreshCw,
   Scale,
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
+import { getCurrentIstClock, getSebiCasAndFnoSessionState } from '../shared/marketCalendar';
 import { formatNativePrice, formatPointDiff, getFuturesSymbol } from '../shared/quantEngine';
 import {
   evaluateSebiOrderCompliance,
@@ -15,44 +18,145 @@ import {
   SEBI_RULES_CATALOG,
   type SebiRuleCategory,
   type SebiRulePhase,
+  type SebiRulesSyncSnapshot,
 } from '../shared/sebiRules';
 import type { MarketInstrument } from '../shared/types';
 
 interface SebiComplianceViewProps {
   instruments: MarketInstrument[];
+  sebiSnapshot?: SebiRulesSyncSnapshot | null;
+  sebiLoading?: boolean;
+  onRefreshSebiRules?: () => Promise<void> | void;
   onOpenInstrumentChart: (symbol: string, fullScreen?: boolean) => void;
   onOpenOptionChain: (symbol: string) => void;
 }
 
 export const SebiComplianceView: React.FC<SebiComplianceViewProps> = ({
   instruments,
+  sebiSnapshot,
+  sebiLoading = false,
+  onRefreshSebiRules,
   onOpenInstrumentChart,
   onOpenOptionChain,
 }) => {
   const [phaseFilter, setPhaseFilter] = useState<'ALL' | SebiRulePhase>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | SebiRuleCategory>('ALL');
+  const [localSnapshot, setLocalSnapshot] = useState<SebiRulesSyncSnapshot | null>(null);
+  const [localSyncing, setLocalSyncing] = useState(false);
+
+  const activeSnapshot = sebiSnapshot ?? localSnapshot;
+  const isSyncing = sebiLoading || localSyncing;
+
+  useEffect(() => {
+    if (sebiSnapshot) return;
+    let cancelled = false;
+    fetch('/api/sebi/rules')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: SebiRulesSyncSnapshot | null) => {
+        if (!cancelled && data && Array.isArray(data.rules)) {
+          setLocalSnapshot(data);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [sebiSnapshot]);
+
+  const handleManualSync = async () => {
+    if (onRefreshSebiRules) {
+      await onRefreshSebiRules();
+      return;
+    }
+    setLocalSyncing(true);
+    try {
+      const res = await fetch('/api/sebi/rules?refresh=1');
+      if (res.ok) {
+        const data = (await res.json()) as SebiRulesSyncSnapshot;
+        if (data && Array.isArray(data.rules)) {
+          setLocalSnapshot(data);
+        }
+      }
+    } catch {
+      // ignore transient error
+    } finally {
+      setLocalSyncing(false);
+    }
+  };
 
   // Interactive SEBI Pre-Trade Compliance Simulator
   const [simSymbol, setSimSymbol] = useState<string>('NIFTY50');
   const [simOrderMode, setSimOrderMode] = useState<'DIRECT_SPOT' | 'FUTURES' | 'OPTION_CE'>('DIRECT_SPOT');
+  const [simOrderType, setSimOrderType] = useState<'MARKET' | 'LIMIT'>('MARKET');
+  const [simExpiringToday, setSimExpiringToday] = useState<boolean>(false);
+  const [simTimePreset, setSimTimePreset] = useState<string>('LIVE');
   const [simLots, setSimLots] = useState<string>('1');
 
-  const activeCount = useMemo(
-    () => SEBI_RULES_CATALOG.filter((r) => r.phase === 'ACTIVE').length,
-    []
+  const overrideIstMinutes = useMemo(() => {
+    if (simTimePreset === 'LIVE') return null;
+    const n = Number(simTimePreset);
+    return Number.isFinite(n) ? n : null;
+  }, [simTimePreset]);
+
+  const liveIstClock = useMemo(() => getCurrentIstClock(), []);
+  const liveCashState = useMemo(
+    () =>
+      getSebiCasAndFnoSessionState({
+        overrideIstMinutes,
+        instrumentType: 'CASH_EQUITY',
+      }),
+    [overrideIstMinutes]
   );
-  const upcomingCount = useMemo(
-    () => SEBI_RULES_CATALOG.filter((r) => r.phase === 'UPCOMING').length,
-    []
+  const liveFnoState = useMemo(
+    () =>
+      getSebiCasAndFnoSessionState({
+        overrideIstMinutes,
+        instrumentType: 'INDEX_DERIVATIVE',
+        isExpiringToday: simExpiringToday,
+      }),
+    [overrideIstMinutes, simExpiringToday]
   );
 
+  const allRules = useMemo(
+    () => (activeSnapshot?.rules?.length ? activeSnapshot.rules : SEBI_RULES_CATALOG),
+    [activeSnapshot]
+  );
+
+  const activeCount = useMemo(
+    () => allRules.filter((r) => r.phase === 'ACTIVE').length,
+    [allRules]
+  );
+  const upcomingCount = useMemo(
+    () => allRules.filter((r) => r.phase === 'UPCOMING').length,
+    [allRules]
+  );
+  const autoSyncedCount = useMemo(
+    () => allRules.filter((r) => Boolean(r.autoSynced)).length,
+    [allRules]
+  );
+
+  const lastSyncedIst = useMemo(() => {
+    const iso = activeSnapshot?.autoSync?.lastSyncedAt;
+    if (!iso) return liveIstClock.istTimeLabel;
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return liveIstClock.istTimeLabel;
+    return d.toLocaleString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: true,
+    });
+  }, [activeSnapshot?.autoSync?.lastSyncedAt, liveIstClock.istTimeLabel]);
+
   const filteredRules = useMemo(() => {
-    return SEBI_RULES_CATALOG.filter((rule) => {
+    return allRules.filter((rule) => {
       if (phaseFilter !== 'ALL' && rule.phase !== phaseFilter) return false;
       if (categoryFilter !== 'ALL' && rule.category !== categoryFilter) return false;
       return true;
     });
-  }, [phaseFilter, categoryFilter]);
+  }, [allRules, phaseFilter, categoryFilter]);
 
   const simCheck = useMemo(() => {
     const baseInst = instruments.find((i) => i.symbol === simSymbol) || instruments[0];
@@ -72,6 +176,9 @@ export const SebiComplianceView: React.FC<SebiComplianceViewProps> = ({
       price: estPrice,
       isOptionOrder: simOrderMode === 'OPTION_CE',
       optionType: simOrderMode === 'OPTION_CE' ? 'CE' : undefined,
+      orderType: simOrderType,
+      isExpiringContract: simExpiringToday,
+      overrideIstMinutes,
     });
 
     return {
@@ -80,7 +187,15 @@ export const SebiComplianceView: React.FC<SebiComplianceViewProps> = ({
       estPrice,
       result,
     };
-  }, [instruments, simSymbol, simOrderMode, simLots]);
+  }, [
+    instruments,
+    simSymbol,
+    simOrderMode,
+    simOrderType,
+    simExpiringToday,
+    overrideIstMinutes,
+    simLots,
+  ]);
 
   return (
     <div className="space-y-4">
@@ -124,13 +239,114 @@ export const SebiComplianceView: React.FC<SebiComplianceViewProps> = ({
 
         <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
           <div className="text-xs text-slate-500 dark:text-slate-400">
-            Retail Algo &amp; Brokerage Policy
+            Revised CAS &amp; F&amp;O Rules (Dec 7, 2026)
           </div>
-          <div className="text-xl font-mono tabular-nums font-bold text-slate-900 dark:text-white mt-1">
-            10 OPS · ₹20/Order
+          <div className="text-xl font-mono tabular-nums font-bold text-blue-600 dark:text-blue-400 mt-1">
+            VWAP · 10m CAS · 3:45
           </div>
           <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Static IP, Algo ID Tagging, Flat ₹20 Buy &amp; Sell
+            3:00–3:30 VWAP · 3:30–3:40 CAS · Post-Close 3:50–4:00
+          </div>
+        </div>
+      </div>
+
+      {/* SEBI Revised CAS & F&O Trading Rules (Effective December 7, 2026) */}
+      <div className="bg-white dark:bg-[#111827] border border-blue-500/30 dark:border-blue-500/35 rounded-xl p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <Clock className="w-4 h-4 text-blue-600 dark:text-blue-400" />
+              <h2 className="text-sm font-bold text-slate-900 dark:text-white">
+                Revised CAS &amp; F&amp;O Trading Rules (From December 7, 2026) — Applied Live
+              </h2>
+              <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
+                ENFORCED &amp; AUTO-UPDATED
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              IST Clock: <span className="font-mono font-semibold">{liveIstClock.istTimeLabel}</span> ({liveIstClock.istDate}) · Cash State:{' '}
+              <span className="font-semibold text-blue-600 dark:text-blue-400">{liveCashState.phaseLabel}</span> · F&amp;O State:{' '}
+              <span className="font-semibold text-indigo-600 dark:text-indigo-400">{liveFnoState.phaseLabel}</span>
+            </p>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleManualSync}
+            disabled={isSyncing}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 disabled:opacity-60 text-white text-xs font-semibold transition-colors"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${isSyncing ? 'animate-spin' : ''}`} />
+            <span>{isSyncing ? 'Syncing SEBI Circulars...' : 'Sync Latest SEBI Rules'}</span>
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3 text-xs">
+          {/* 1. VWAP F&O Settlement */}
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 p-3 space-y-1.5">
+            <div className="font-bold text-emerald-700 dark:text-emerald-400 flex items-center justify-between">
+              <span>1. VWAP F&amp;O Settlement</span>
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15">
+                3:00–3:30 PM
+              </span>
+            </div>
+            <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+              Expiring stock and index futures &amp; options settle using the{' '}
+              <strong>3:00 PM to 3:30 PM IST VWAP</strong> rather than the closing-auction price.
+            </p>
+          </div>
+
+          {/* 2. 10-Minute Closing Auction */}
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 p-3 space-y-1.5">
+            <div className="font-bold text-blue-700 dark:text-blue-400 flex items-center justify-between">
+              <span>2. 10-Min Closing Auction</span>
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-blue-500/15">
+                3:30–3:40 PM
+              </span>
+            </div>
+            <p className="text-slate-700 dark:text-slate-300 leading-snug">
+              Regular cash trading in eligible F&amp;O stocks runs until 3:30 PM, then a 10-min CAS (down from 20 min):
+            </p>
+            <ul className="space-y-0.5 text-[11px] font-mono text-slate-600 dark:text-slate-300">
+              <li>• 3:30–3:31 PM: Ref price &amp; order transition</li>
+              <li>• 3:31–3:36 PM: Market &amp; Limit place/mod/cancel</li>
+              <li>• 3:36 PM+: Limit ONLY · Random close 3:38–3:40 PM</li>
+            </ul>
+          </div>
+
+          {/* 3. F&O Trading Cut-Offs */}
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 p-3 space-y-1.5">
+            <div className="font-bold text-indigo-700 dark:text-indigo-400 flex items-center justify-between">
+              <span>3. F&amp;O Trading Cut-Offs</span>
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-indigo-500/15">
+                3:30 / 3:45 PM
+              </span>
+            </div>
+            <ul className="space-y-1 text-slate-700 dark:text-slate-300 leading-snug">
+              <li>
+                • <strong>Expiring Index Derivatives:</strong> Stop trading strictly at{' '}
+                <span className="font-mono font-semibold">3:30 PM IST</span>.
+              </li>
+              <li>
+                • <strong>Non-Expiring Index &amp; Stock Derivatives</strong> (including on expiry days): Run until{' '}
+                <span className="font-mono font-semibold">3:45 PM IST</span>.
+              </li>
+            </ul>
+          </div>
+
+          {/* 4. Post-Close Session */}
+          <div className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/60 p-3 space-y-1.5">
+            <div className="font-bold text-amber-700 dark:text-amber-400 flex items-center justify-between">
+              <span>4. Post-Close Session</span>
+              <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15">
+                3:50–4:00 PM
+              </span>
+            </div>
+            <p className="text-slate-700 dark:text-slate-300 leading-relaxed">
+              Cash-market post-close trades execute strictly at the{' '}
+              <strong>final closing price</strong> between{' '}
+              <span className="font-mono font-semibold">3:50 PM and 4:00 PM IST</span>.
+            </p>
           </div>
         </div>
       </div>
@@ -268,7 +484,7 @@ export const SebiComplianceView: React.FC<SebiComplianceViewProps> = ({
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
           <div>
             <label className="block text-slate-500 dark:text-slate-400 mb-1">
               Underlying / Instrument
@@ -302,15 +518,60 @@ export const SebiComplianceView: React.FC<SebiComplianceViewProps> = ({
             </select>
           </div>
           <div>
-            <label className="block text-slate-500 dark:text-slate-400 mb-1">Lots Multiplier</label>
-            <input
-              type="number"
-              min={1}
-              max={100}
-              value={simLots}
-              onChange={(e) => setSimLots(e.target.value)}
-              className="w-full px-3 py-2 font-mono rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
-            />
+            <label className="block text-slate-500 dark:text-slate-400 mb-1">Order Type</label>
+            <select
+              value={simOrderType}
+              onChange={(e) => setSimOrderType(e.target.value as 'MARKET' | 'LIMIT')}
+              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            >
+              <option value="MARKET">Market Order</option>
+              <option value="LIMIT">Limit Order</option>
+            </select>
+          </div>
+          <div>
+            <label className="block text-slate-500 dark:text-slate-400 mb-1">
+              IST Session Time Test
+            </label>
+            <select
+              value={simTimePreset}
+              onChange={(e) => setSimTimePreset(e.target.value)}
+              className="w-full px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+            >
+              <option value="LIVE">Live IST Clock</option>
+              <option value="915">03:15 PM · VWAP Settlement Window</option>
+              <option value="930">03:30 PM · CAS Ref/Transition (3:30–3:31)</option>
+              <option value="933">03:33 PM · CAS Market &amp; Limit (3:31–3:36)</option>
+              <option value="937">03:37 PM · CAS Limit-Only (3:36–3:40)</option>
+              <option value="942">03:42 PM · Extended F&amp;O Cut-Off (3:30–3:45)</option>
+              <option value="955">03:55 PM · Post-Close Final Price (3:50–4:00)</option>
+            </select>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <div>
+              <label className="block text-slate-500 dark:text-slate-400 mb-1">Lots</label>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={simLots}
+                onChange={(e) => setSimLots(e.target.value)}
+                className="w-full px-2.5 py-2 font-mono rounded-lg bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-slate-500 dark:text-slate-400 mb-1">Expiry Day?</label>
+              <button
+                type="button"
+                onClick={() => setSimExpiringToday((v) => !v)}
+                className={`w-full py-2 px-2 rounded-lg border font-semibold transition-colors ${
+                  simExpiringToday
+                    ? 'bg-amber-500/20 border-amber-500 text-amber-800 dark:text-amber-300'
+                    : 'bg-slate-50 dark:bg-slate-900 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+                }`}
+              >
+                {simExpiringToday ? 'Expiring Today' : 'Non-Expiring'}
+              </button>
+            </div>
           </div>
         </div>
 
@@ -330,14 +591,19 @@ export const SebiComplianceView: React.FC<SebiComplianceViewProps> = ({
               )}
               <span>
                 {simCheck.result.allowed
-                  ? `COMPLIANT · Order Permitted on ${simCheck.targetInst.symbol}`
-                  : `BLOCKED BY SEBI RULE · ${simCheck.targetInst.symbol} Direct Spot Prohibited`}
+                  ? `COMPLIANT · Order Permitted on ${simCheck.targetInst.symbol} (${simOrderType})`
+                  : `BLOCKED BY SEBI RULE · ${simCheck.targetInst.symbol} (${simOrderType})`}
               </span>
             </div>
             <span className="font-mono">
-              Qty {simCheck.qty} · Notional ₹
+              {simCheck.result.casSessionState.istTimeLabel} · Qty {simCheck.qty} · Notional ₹
               {Math.round(simCheck.result.notionalINR).toLocaleString('en-IN')} · Brokerage ₹20
             </span>
+          </div>
+
+          <div className="text-[11px] font-medium text-blue-700 dark:text-blue-300">
+            • Session Window: {simCheck.result.casSessionState.phaseLabel} —{' '}
+            {simCheck.result.casSessionState.detailMessage}
           </div>
 
           {simCheck.result.blockers.map((b, i) => (
@@ -352,7 +618,7 @@ export const SebiComplianceView: React.FC<SebiComplianceViewProps> = ({
             </div>
           ))}
           <div className="text-[11px] opacity-85">
-            • Expiry Policy: {simCheck.result.expiryRuleSummary}
+            • Settlement &amp; Expiry Policy: {simCheck.result.expiryRuleSummary}
           </div>
         </div>
       </div>
@@ -361,11 +627,17 @@ export const SebiComplianceView: React.FC<SebiComplianceViewProps> = ({
       <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-4 space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
           <div>
-            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              SEBI Regulations &amp; Upcoming Future Rules ({filteredRules.length})
-            </h3>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                SEBI Regulations &amp; Live Circular Auto-Updates ({filteredRules.length})
+              </h3>
+              <span className="px-2 py-0.5 rounded bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30 text-[10px] font-bold">
+                AUTO-APPLY ACTIVE · NO PROMPT ({autoSyncedCount} Live Circulars)
+              </span>
+            </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Enforced market structure circulars plus upcoming 2025–2027 SEBI Derivatives, Algo &amp; Settlement mandates.
+              New SEBI, NSE &amp; BSE rule updates sync automatically every 15m and apply without confirmation · Last synced{' '}
+              <span className="font-mono font-medium">{lastSyncedIst} IST</span>
             </p>
           </div>
 
@@ -412,7 +684,9 @@ export const SebiComplianceView: React.FC<SebiComplianceViewProps> = ({
             <div
               key={rule.id}
               className={`rounded-xl border p-3.5 space-y-2 text-xs ${
-                rule.phase === 'ACTIVE'
+                rule.autoSynced
+                  ? 'bg-blue-500/5 dark:bg-blue-950/20 border-blue-500/30'
+                  : rule.phase === 'ACTIVE'
                   ? 'bg-slate-50/70 dark:bg-slate-900/50 border-slate-200 dark:border-slate-800'
                   : 'bg-amber-500/5 border-amber-500/30'
               }`}
@@ -421,20 +695,27 @@ export const SebiComplianceView: React.FC<SebiComplianceViewProps> = ({
                 <span className="font-mono text-[11px] font-semibold text-blue-600 dark:text-blue-400">
                   {rule.code}
                 </span>
-                <span
-                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-semibold text-[10px] ${
-                    rule.phase === 'ACTIVE'
-                      ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
-                      : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
-                  }`}
-                >
-                  {rule.phase === 'ACTIVE' ? (
-                    <CheckCircle2 className="w-3 h-3" />
-                  ) : (
-                    <Clock className="w-3 h-3" />
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {rule.autoSynced && (
+                    <span className="px-2 py-0.5 rounded font-semibold text-[10px] bg-blue-500/15 text-blue-700 dark:text-blue-300 border border-blue-500/30">
+                      AUTO-SYNCED
+                    </span>
                   )}
-                  {rule.phase === 'ACTIVE' ? 'ENFORCED NOW' : 'UPCOMING / FUTURE'}
-                </span>
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded font-semibold text-[10px] ${
+                      rule.phase === 'ACTIVE'
+                        ? 'bg-emerald-600/15 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {rule.phase === 'ACTIVE' ? (
+                      <CheckCircle2 className="w-3 h-3" />
+                    ) : (
+                      <Clock className="w-3 h-3" />
+                    )}
+                    {rule.phase === 'ACTIVE' ? 'ENFORCED NOW' : 'UPCOMING / FUTURE'}
+                  </span>
+                </div>
               </div>
 
               <div className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -443,6 +724,7 @@ export const SebiComplianceView: React.FC<SebiComplianceViewProps> = ({
 
               <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
                 {rule.authority} · {rule.effectiveWindow}
+                {rule.sourceName ? ` · ${rule.sourceName}` : ''}
               </div>
 
               <p className="text-slate-700 dark:text-slate-300 leading-relaxed">{rule.summary}</p>
@@ -452,8 +734,21 @@ export const SebiComplianceView: React.FC<SebiComplianceViewProps> = ({
                   <strong className="text-slate-800 dark:text-slate-200">Trader Impact:</strong>{' '}
                   {rule.impactOnTraders}
                 </div>
-                <div className="text-blue-700 dark:text-blue-300">
-                  <strong>Terminal Control:</strong> {rule.terminalGuardNote}
+                <div className="flex flex-wrap items-center justify-between gap-2 text-blue-700 dark:text-blue-300">
+                  <span>
+                    <strong>Terminal Control:</strong> {rule.terminalGuardNote}
+                  </span>
+                  {rule.sourceUrl && (
+                    <a
+                      href={rule.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 font-semibold underline hover:text-blue-500"
+                    >
+                      <span>Circular Source</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  )}
                 </div>
               </div>
             </div>
